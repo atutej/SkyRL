@@ -1,4 +1,5 @@
 import numpy as np
+from loguru import logger
 from datetime import datetime
 from typing import List, Dict, Any
 
@@ -8,20 +9,40 @@ def calculate_duration(started_at, finished_at):
         return None
     
     try:
-        start = datetime.fromisoformat(started_at.replace('Z', '+00:00'))
-        finish = datetime.fromisoformat(finished_at.replace('Z', '+00:00'))
-        return (finish - start).total_seconds()
-    except (ValueError, AttributeError):
+        # Convert to string if not already
+        started_at_str = str(started_at) if started_at is not None else None
+        finished_at_str = str(finished_at) if finished_at is not None else None
+        
+        if started_at_str is None or finished_at_str is None:
+            return None
+        
+        # Handle ISO format with 'Z' timezone indicator
+        started_at_str = started_at_str.replace('Z', '+00:00')
+        finished_at_str = finished_at_str.replace('Z', '+00:00')
+        
+        start = datetime.fromisoformat(started_at_str)
+        finish = datetime.fromisoformat(finished_at_str)
+        duration = (finish - start).total_seconds()
+        
+        # Return None for negative or invalid durations
+        if duration < 0:
+            logger.warning(f"Negative duration calculated: {duration}s (start={started_at}, finish={finished_at})")
+            return None
+            
+        return duration
+    except (ValueError, AttributeError, TypeError) as e:
+        # Log the error for debugging
+        logger.warning(f"Failed to calculate duration: started_at={started_at}, finished_at={finished_at}, error={e}")
         return None
 
 
-def process_trial_timings(trial_results_list: List[Dict[Any, Any]], rollout_metrics: dict) -> dict:
+def process_trial_timings(trial_results_list: List[Any], rollout_metrics: dict) -> dict:
     """
     Extract and log aggregate timing information from multiple trial results.
     Includes API request times, trial timings, episode counts, and token usage.
     
     Args:
-        trial_results_list: List of trial results dictionaries containing timing information
+        trial_results_list: List of trial results objects containing timing information
         rollout_metrics: Dictionary to update with timing metrics
     
     Returns:
@@ -51,63 +72,92 @@ def process_trial_timings(trial_results_list: List[Dict[Any, Any]], rollout_metr
             continue
         
         # Overall trial timing
-        overall_duration = calculate_duration(results.get('started_at'), results.get('finished_at'))
-        if overall_duration is not None:
+        overall_duration = calculate_duration(
+            getattr(results, 'started_at', None),
+            getattr(results, 'finished_at', None)
+        )
+        if overall_duration is not None:  # Only append if valid
             overall_durations.append(overall_duration)
         
         # Environment setup timing
-        env_setup = results.get('environment_setup', {})
-        env_duration = calculate_duration(env_setup.get('started_at'), env_setup.get('finished_at'))
-        if env_duration is not None:
-            env_setup_durations.append(env_duration)
+        env_setup = getattr(results, 'environment_setup', None)
+        if env_setup is not None:
+            env_duration = calculate_duration(
+                getattr(env_setup, 'started_at', None),
+                getattr(env_setup, 'finished_at', None)
+            )
+            if env_duration is not None:  # Only append if valid
+                env_setup_durations.append(env_duration)
         
         # Agent setup timing
-        agent_setup = results.get('agent_setup', {})
-        agent_setup_duration = calculate_duration(agent_setup.get('started_at'), agent_setup.get('finished_at'))
-        if agent_setup_duration is not None:
-            agent_setup_durations.append(agent_setup_duration)
+        agent_setup = getattr(results, 'agent_setup', None)
+        if agent_setup is not None:
+            agent_setup_duration = calculate_duration(
+                getattr(agent_setup, 'started_at', None),
+                getattr(agent_setup, 'finished_at', None)
+            )
+            if agent_setup_duration is not None:  # Only append if valid
+                agent_setup_durations.append(agent_setup_duration)
         
         # Agent execution timing
-        agent_exec = results.get('agent_execution', {})
-        agent_exec_duration = calculate_duration(agent_exec.get('started_at'), agent_exec.get('finished_at'))
-        if agent_exec_duration is not None:
-            agent_exec_durations.append(agent_exec_duration)
+        agent_exec = getattr(results, 'agent_execution', None)
+        if agent_exec is not None:
+            agent_exec_duration = calculate_duration(
+                getattr(agent_exec, 'started_at', None),
+                getattr(agent_exec, 'finished_at', None)
+            )
+            if agent_exec_duration is not None:  # Only append if valid
+                agent_exec_durations.append(agent_exec_duration)
         
         # Verifier timing
-        verifier = results.get('verifier', {})
-        verifier_duration = calculate_duration(verifier.get('started_at'), verifier.get('finished_at'))
-        if verifier_duration is not None:
-            verifier_durations.append(verifier_duration)
+        verifier = getattr(results, 'verifier', None)
+        if verifier is not None:
+            verifier_duration = calculate_duration(
+                getattr(verifier, 'started_at', None),
+                getattr(verifier, 'finished_at', None)
+            )
+            if verifier_duration is not None:  # Only append if valid
+                verifier_durations.append(verifier_duration)
         
         # Extract agent result metadata
-        agent_result = results.get('agent_result', {})
-        metadata = agent_result.get('metadata', {})
-        
-        # Number of episodes
-        if 'n_episodes' in metadata:
-            n_episodes_list.append(metadata['n_episodes'])
-        
-        # API request times
-        api_request_times_msec = metadata.get('api_request_times_msec')
-        if api_request_times_msec and len(api_request_times_msec) > 0:
-            # Convert to seconds
-            api_times_sec = [t / 1000 for t in api_request_times_msec]
+        agent_result = getattr(results, 'agent_result', None)
+        if agent_result is not None:
+            metadata = getattr(agent_result, 'metadata', None)
             
-            mean_api_request_time = np.mean(api_times_sec)
-            max_api_request_time = np.max(api_times_sec)
-            min_api_request_time = np.min(api_times_sec)
-            sum_api_request_time = np.sum(api_times_sec)  # Total time spent in API calls
+            # Number of episodes
+            if metadata is not None and 'n_episodes' in metadata:
+                n_episodes_list.append(metadata['n_episodes'])
             
-            mean_api_request_times_within_groups.append(mean_api_request_time)
-            max_api_request_times_within_groups.append(max_api_request_time)
-            min_api_request_times_within_groups.append(min_api_request_time)
-            sum_api_request_times_within_groups.append(sum_api_request_time)
-        
-        # Token counts
-        if 'n_input_tokens' in agent_result:
-            n_input_tokens_list.append(agent_result['n_input_tokens'])
-        if 'n_output_tokens' in agent_result:
-            n_output_tokens_list.append(agent_result['n_output_tokens'])
+            api_request_times_msec = metadata.get('api_request_times_msec')
+            if api_request_times_msec and len(api_request_times_msec) > 0:
+                # Extract all timing values from the (label, time) tuples or [label, time] lists
+                # api_request_times_msec is [(label, time), ...] or [[label, time], ...]
+                try:
+                    if isinstance(api_request_times_msec[0], (list, tuple)):
+                        # Extract the second element (the time) from each [label, time] pair or (label, time) tuple
+                        api_times_sec = [item[1] / 1000 for item in api_request_times_msec if len(item) > 1]
+                    else:
+                        # Fallback: if it's already a flat list of numbers
+                        api_times_sec = [t / 1000 for t in api_request_times_msec if isinstance(t, (int, float))]
+                    
+                    if api_times_sec:  # Only process if we have valid times
+                        mean_api_request_time = np.mean(api_times_sec)
+                        max_api_request_time = np.max(api_times_sec)
+                        min_api_request_time = np.min(api_times_sec)
+                        sum_api_request_time = np.sum(api_times_sec)  # Total time spent in ALL API calls
+                        
+                        mean_api_request_times_within_groups.append(mean_api_request_time)
+                        max_api_request_times_within_groups.append(max_api_request_time)
+                        min_api_request_times_within_groups.append(min_api_request_time)
+                        sum_api_request_times_within_groups.append(sum_api_request_time)
+                except (IndexError, TypeError, ValueError) as e:
+                    logger.warning(f"Failed to process api_request_times_msec: {api_request_times_msec}, error={e}")
+                    continue
+            # Token counts
+            if hasattr(agent_result, 'n_input_tokens') and agent_result.n_input_tokens is not None:
+                n_input_tokens_list.append(agent_result.n_input_tokens)
+            if hasattr(agent_result, 'n_output_tokens') and agent_result.n_output_tokens is not None:
+                n_output_tokens_list.append(agent_result.n_output_tokens)
     
     timing_metrics = {}
     
@@ -124,7 +174,7 @@ def process_trial_timings(trial_results_list: List[Dict[Any, Any]], rollout_metr
         # Total API time statistics (sum of all API calls within a trajectory)
         # This helps identify stragglers - trajectories that spent way more total time in API calls
         timing_metrics['trial/mean_sum_api_request_time_sec'] = np.mean(sum_api_request_times_within_groups)
-        timing_metrics['trial/std_sum_api_request_time_std_sec'] = np.std(sum_api_request_times_within_groups)
+        timing_metrics['trial/std_sum_api_request_time_sec'] = np.std(sum_api_request_times_within_groups)
         timing_metrics['trial/min_sum_api_request_time_sec'] = np.min(sum_api_request_times_within_groups)
         timing_metrics['trial/max_sum_api_request_time_sec'] = np.max(sum_api_request_times_within_groups)
         
@@ -135,7 +185,7 @@ def process_trial_timings(trial_results_list: List[Dict[Any, Any]], rollout_metr
         timing_metrics['trial/sum_api_request_time_p95_sec'] = np.percentile(sum_api_request_times_within_groups, 95)
         timing_metrics['trial/sum_api_request_time_p99_sec'] = np.percentile(sum_api_request_times_within_groups, 99)
     
-    # Aggregate overall trial timing
+    # Aggregate overall trial timing - only compute if we have valid data
     if overall_durations:
         timing_metrics['trial/trial_total_duration_mean_sec'] = np.mean(overall_durations)
         timing_metrics['trial/trial_total_duration_std_sec'] = np.std(overall_durations)
@@ -216,8 +266,8 @@ def process_trial_timings(trial_results_list: List[Dict[Any, Any]], rollout_metr
     return rollout_metrics
 
 
-def _calculate_load_balance_metrics(
-    outputs: List[TerminalBenchAgentOutput],
+def process_load_balance_metrics(
+    outputs,
     rollout_metrics: dict
 ) -> dict:
     """

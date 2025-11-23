@@ -52,6 +52,7 @@ class TerminalBenchGenerator(GeneratorInterface):
         self.generator_cfg = generator_cfg
         self.tokenizer = tokenizer
         self.model_name = generator_cfg.model_name
+        self.inference_engine_client = inference_engine_client
 
         # TerminalBench config
         self.trials_dir = terminal_bench_cfg.trials_dir
@@ -104,6 +105,15 @@ class TerminalBenchGenerator(GeneratorInterface):
                 successful_outputs,
                 rollout_metrics
             )
+
+            logger.info(f"Timing percentiles for {len(successful_outputs)} trajectories:")
+            if 'trial/trial_total_duration_p50_sec' in rollout_metrics:
+                logger.info(f" [DEBUG] Trial Duration: p50={rollout_metrics['trial/trial_total_duration_p50_sec']:.2f}s, p90={rollout_metrics['trial/trial_total_duration_p90_sec']:.2f}s, p99={rollout_metrics['trial/trial_total_duration_p99_sec']:.2f}s")
+            if 'trial/agent_execution_duration_p50_sec' in rollout_metrics:
+                logger.info(f" [DEBUG] Agent Exec: p50={rollout_metrics['trial/agent_execution_duration_p50_sec']:.2f}s, p90={rollout_metrics['trial/agent_execution_duration_p90_sec']:.2f}s, p99={rollout_metrics['trial/agent_execution_duration_p99_sec']:.2f}s")
+            if 'trial/sum_api_request_time_p50_sec' in rollout_metrics:
+                logger.info(f" [DEBUG] API Time: p50={rollout_metrics['trial/sum_api_request_time_p50_sec']:.2f}s, p90={rollout_metrics['trial/sum_api_request_time_p90_sec']:.2f}s, p99={rollout_metrics['trial/sum_api_request_time_p99_sec']:.2f}s")
+
         else:
             rollout_metrics = {}
         rollout_metrics["generate/num_failed_instances"] = len(failed_instance_ids)
