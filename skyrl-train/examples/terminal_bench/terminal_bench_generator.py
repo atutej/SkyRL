@@ -1,4 +1,5 @@
 import asyncio
+import numpy as np
 from dataclasses import dataclass
 from typing import List
 from loguru import logger
@@ -7,6 +8,7 @@ from skyrl_train.generators.base import GeneratorInterface, GeneratorInput, Gene
 from skyrl_train.generators.utils import get_rollout_metrics
 from skyrl_train.inference_engines.inference_engine_client import InferenceEngineClient
 from skyrl_train.inference_engines.base import ConversationType
+from examples.terminal_bench.tbench_metrics import process_trial_timings
 from omegaconf import DictConfig
 from pathlib import Path
 from sandboxes.models.trial.config import TrialConfig, AgentConfig, TaskConfig, EnvironmentConfig
@@ -26,7 +28,7 @@ class TerminalBenchAgentOutput:
     loss_mask: List[int]
     prompt_ids: List[int]
     trajectory_id: TrajectoryID
-
+    trial_results: dict = None
 
 class TerminalBenchGenerator(GeneratorInterface):
     def __init__(
@@ -90,6 +92,10 @@ class TerminalBenchGenerator(GeneratorInterface):
             rollout_metrics = get_rollout_metrics(
                 [output.response_ids for output in successful_outputs], 
                 [output.reward for output in successful_outputs],
+            )
+            rollout_metrics = process_trial_timings(
+                [output.trial_results for output in successful_outputs],
+                rollout_metrics
             )
         else:
             rollout_metrics = {}
@@ -182,6 +188,7 @@ class TerminalBenchGenerator(GeneratorInterface):
                 loss_mask=[0],
                 prompt_ids=[0],
                 trajectory_id=trajectory_id,
+                trial_results=None
             )
 
         # Use the first message as the prompt
@@ -232,4 +239,5 @@ class TerminalBenchGenerator(GeneratorInterface):
             loss_mask=loss_mask,
             prompt_ids=prompt_ids,
             trajectory_id=trajectory_id,
+            trial_results=results
         )
