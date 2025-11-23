@@ -8,7 +8,7 @@ from skyrl_train.generators.base import GeneratorInterface, GeneratorInput, Gene
 from skyrl_train.generators.utils import get_rollout_metrics
 from skyrl_train.inference_engines.inference_engine_client import InferenceEngineClient
 from skyrl_train.inference_engines.base import ConversationType
-from examples.terminal_bench.tbench_metrics import process_trial_timings
+from examples.terminal_bench.tbench_metrics import process_trial_timings, process_load_balance_metrics
 from omegaconf import DictConfig
 from pathlib import Path
 from sandboxes.models.trial.config import TrialConfig, AgentConfig, TaskConfig, EnvironmentConfig
@@ -29,6 +29,9 @@ class TerminalBenchAgentOutput:
     prompt_ids: List[int]
     trajectory_id: TrajectoryID
     trial_results: dict = None
+    session_id: str = None
+    engine_idx: int = -1
+
 
 class TerminalBenchGenerator(GeneratorInterface):
     def __init__(
@@ -97,6 +100,10 @@ class TerminalBenchGenerator(GeneratorInterface):
                 [output.trial_results for output in successful_outputs],
                 rollout_metrics
             )
+            rollout_metrics = process_load_balance_metrics(
+                successful_outputs,
+                rollout_metrics
+            )
         else:
             rollout_metrics = {}
         rollout_metrics["generate/num_failed_instances"] = len(failed_instance_ids)
@@ -125,6 +132,7 @@ class TerminalBenchGenerator(GeneratorInterface):
         # Generate session_id for sticky routing to inference engines
         # All LLM requests in this trial will share the same session_id
         session_id = uuid4().hex
+        engine_idx = self.inference_engine_client.get_engine_idx_for_session(session_id)
 
         if self.agent_name == "terminus":
             trial_config = TrialConfig(
@@ -188,7 +196,8 @@ class TerminalBenchGenerator(GeneratorInterface):
                 loss_mask=[0],
                 prompt_ids=[0],
                 trajectory_id=trajectory_id,
-                trial_results=None
+                trial_results=None,
+                engine_idx=engine_idx
             )
 
         # Use the first message as the prompt
@@ -239,5 +248,6 @@ class TerminalBenchGenerator(GeneratorInterface):
             loss_mask=loss_mask,
             prompt_ids=prompt_ids,
             trajectory_id=trajectory_id,
-            trial_results=results
+            trial_results=results,
+            engine_idx=engine_idx
         )
