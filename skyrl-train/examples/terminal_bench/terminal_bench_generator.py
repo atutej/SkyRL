@@ -7,6 +7,7 @@ from skyrl_train.generators.base import GeneratorInterface, GeneratorInput, Gene
 from skyrl_train.generators.utils import get_rollout_metrics, get_response_ids_and_loss_mask_from_messages
 from skyrl_train.inference_engines.inference_engine_client import InferenceEngineClient
 from skyrl_train.inference_engines.base import ConversationType
+from examples.terminal_bench.tbench_metrics import process_trial_timings, process_load_balance_metrics
 from omegaconf import DictConfig
 from pathlib import Path
 from harbor.models.trial.config import TrialConfig, AgentConfig, TaskConfig, EnvironmentConfig
@@ -27,6 +28,9 @@ class TerminalBenchAgentOutput:
     prompt_ids: List[int]
     trajectory_id: TrajectoryID
     summarization_count: Optional[int] = None
+    trial_results: dict = None
+    session_id: str = None
+    engine_idx: int = -1
 
 class TerminalBenchGenerator(GeneratorInterface):
     def __init__(
@@ -47,6 +51,7 @@ class TerminalBenchGenerator(GeneratorInterface):
         self.generator_cfg = generator_cfg
         self.tokenizer = tokenizer
         self.model_name = generator_cfg.model_name
+        self.inference_engine_client = inference_engine_client
 
         # TerminalBench config. Parse here to ensure everything is passed in.
         self.trials_dir = terminal_bench_cfg.trials_dir
@@ -108,10 +113,31 @@ class TerminalBenchGenerator(GeneratorInterface):
                 [output.response_ids for output in successful_outputs], 
                 [output.reward for output in successful_outputs],
             )
-            rollout_metrics["generate/trajectories_summarized"] = sum(1 for output in successful_outputs if output.summarization_count > 0)
+            
+            # Process trial timings and load balance metrics
+            rollout_metrics = process_trial_timings(
+                [output.trial_results for output in successful_outputs],
+                rollout_metrics
+            )
+            rollout_metrics = process_load_balance_metrics(
+                successful_outputs,
+                rollout_metrics
+            )
+            
+            rollout_metrics["generate/trajectories_summarized"] = sum(1 for output in successful_outputs if output.summarization_count and output.summarization_count > 0)
             rollout_metrics["generate/trajectories_truncated"] = sum(1 for output in successful_outputs if output.stop_reason == "length")
+            
+            # Log percentile metrics
+            logger.info(f"Timing percentiles for {len(successful_outputs)} trajectories:")
+            if 'trial/trial_total_duration_p50_sec' in rollout_metrics:
+                logger.info(f"  Trial Duration: p50={rollout_metrics['trial/trial_total_duration_p50_sec']:.2f}s, p90={rollout_metrics['trial/trial_total_duration_p90_sec']:.2f}s, p99={rollout_metrics['trial/trial_total_duration_p99_sec']:.2f}s")
+            if 'trial/agent_execution_duration_p50_sec' in rollout_metrics:
+                logger.info(f"  Agent Exec: p50={rollout_metrics['trial/agent_execution_duration_p50_sec']:.2f}s, p90={rollout_metrics['trial/agent_execution_duration_p90_sec']:.2f}s, p99={rollout_metrics['trial/agent_execution_duration_p99_sec']:.2f}s")
+            if 'trial/sum_api_request_time_p50_sec' in rollout_metrics:
+                logger.info(f"  API Time: p50={rollout_metrics['trial/sum_api_request_time_p50_sec']:.2f}s, p90={rollout_metrics['trial/sum_api_request_time_p90_sec']:.2f}s, p99={rollout_metrics['trial/sum_api_request_time_p99_sec']:.2f}s")
         else:
             rollout_metrics = {}
+            
         rollout_metrics["generate/num_failed_instances"] = len(failed_instance_ids)
         rollout_metrics["generate/num_failed_trajectories"] = num_failed_trajectories
 
@@ -138,6 +164,7 @@ class TerminalBenchGenerator(GeneratorInterface):
         # Generate session_id for sticky routing to inference engines
         # All LLM requests in this trial will share the same session_id
         session_id = uuid4().hex
+        engine_idx = self.inference_engine_client.get_engine_idx_for_session(session_id)
 
         environment_config = EnvironmentConfig(
             type=EnvironmentType.DAYTONA,
@@ -215,6 +242,9 @@ class TerminalBenchGenerator(GeneratorInterface):
                 loss_mask=[0],
                 prompt_ids=[0],
                 trajectory_id=trajectory_id,
+                trial_results=None,
+                session_id=session_id,
+                engine_idx=engine_idx
             )
 
         # Use the first message as the prompt. We assume to be no systems messages.
@@ -256,4 +286,7 @@ class TerminalBenchGenerator(GeneratorInterface):
             prompt_ids=prompt_ids,
             trajectory_id=trajectory_id,
             summarization_count=summarization_count,
+            trial_results=results,
+            session_id=session_id,
+            engine_idx=engine_idx
         )

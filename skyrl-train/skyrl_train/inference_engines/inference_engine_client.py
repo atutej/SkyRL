@@ -344,3 +344,18 @@ class InferenceEngineClient(InferenceEngineInterface):
             max_wait_seconds=30,
         )
         print(f"InferenceEngineClient HTTP endpoint started on {self.http_endpoint_host}:{self.http_endpoint_port}")
+
+    def get_engine_idx_for_session(self, session_id: Optional[Union[str, int]]) -> int:
+        """
+        Get the engine index that a session_id would be routed to.
+        
+        Args:
+            session_id: The session ID to route
+            
+        Returns:
+            The engine index (0 to len(self.engines)-1)
+        """
+        if session_id is None:
+            return -1
+        
+        return hash_with_sha256(str(session_id)) % len(self.engines)
